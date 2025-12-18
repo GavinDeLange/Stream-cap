@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>StreamCap Mobile</title>
+    <!-- PWA settings for mobile look -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { 
+            background: #05070a; 
+            color: #f8fafc; 
+            font-family: 'Plus Jakarta Sans', sans-serif; 
+            min-height: 100vh;
+        }
+        .glass-card {
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 2rem;
+        }
+        .record-pulse {
+            animation: pulse-red 1.5s infinite;
+        }
+        @keyframes pulse-red {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+    </style>
+</head>
+<body class="p-4 flex flex-col items-center">
+
+    <div class="max-w-md w-full mt-8">
+        <header class="text-center mb-8">
+            <h1 class="text-3xl font-extrabold tracking-tight">StreamCap <span class="text-blue-500">Pro</span></h1>
+            <p class="text-slate-500 text-[10px] uppercase font-bold tracking-widest mt-1">Mobile Capture Engine</p>
+        </header>
+
+        <div class="glass-card p-6 space-y-6">
+            <div class="space-y-2">
+                <input id="videoUrl" type="text" placeholder="Paste URL here..." 
+                    class="w-full bg-slate-950 border border-slate-800 p-4 rounded-2xl text-white outline-none focus:border-blue-500 transition-all">
+                <button id="loadBtn" class="w-full bg-blue-600 py-4 rounded-2xl font-bold text-white active:scale-95 transition-all">
+                    Load Media
+                </button>
+            </div>
+
+            <div id="previewArea" class="hidden space-y-4">
+                <div class="relative overflow-hidden rounded-2xl bg-black aspect-video border border-white/5">
+                    <div id="recOverlay" class="absolute inset-0 z-20 bg-black/80 flex flex-col items-center justify-center hidden">
+                        <div class="record-pulse w-4 h-4 bg-red-500 rounded-full mb-3"></div>
+                        <span id="timer" class="text-3xl font-mono font-bold">00:00</span>
+                    </div>
+                    <video id="targetVideo" class="w-full h-full" crossorigin="anonymous" playsinline controls></video>
+                </div>
+
+                <div id="statusLog" class="bg-black/40 border border-slate-800 rounded-xl p-3 h-20 overflow-y-auto text-[10px] font-mono text-blue-400">
+                    <div>> System Ready...</div>
+                </div>
+
+                <div class="flex flex-col gap-3">
+                    <button id="recordBtn" class="bg-red-600 w-full py-5 rounded-2xl font-bold text-white active:scale-95 transition-all">
+                        Start Buffer Capture
+                    </button>
+                    <button id="stopBtn" class="hidden w-full bg-white text-black py-5 rounded-2xl font-bold">
+                        Stop & Save Video
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const videoUrl = document.getElementById('videoUrl');
+        const loadBtn = document.getElementById('loadBtn');
+        const recordBtn = document.getElementById('recordBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const targetVideo = document.getElementById('targetVideo');
+        const previewArea = document.getElementById('previewArea');
+        const recOverlay = document.getElementById('recOverlay');
+        const timerDisplay = document.getElementById('timer');
+        const statusLog = document.getElementById('statusLog');
+
+        let mediaRecorder;
+        let recordedChunks = [];
+        let startTime;
+        let timerInterval;
+
+        function log(msg, err = false) {
+            const div = document.createElement('div');
+            div.className = err ? 'text-red-500' : 'text-blue-400';
+            div.innerHTML = `> ${msg}`;
+            statusLog.appendChild(div);
+            statusLog.scrollTop = statusLog.scrollHeight;
+        }
+
+        loadBtn.addEventListener('click', async () => {
+            const url = videoUrl.value.trim();
+            if (!url) return;
+            
+            previewArea.classList.remove('hidden');
+            log("Connecting to bypass tunnels...");
+
+            try {
+                const response = await fetch('https://cobalt.tools/api/json', {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url, vQuality: "720" })
+                });
+                const data = await response.json();
+                
+                if (data.url) {
+                    targetVideo.src = data.url;
+                    log("Stream established. Ready to record.");
+                } else {
+                    throw new Error("Source restricted.");
+                }
+            } catch (e) {
+                log("Error: Cross-origin restriction. Try a direct link.", true);
+            }
+        });
+
+        recordBtn.addEventListener('click', () => {
+            if (!targetVideo.src) return;
+            const stream = targetVideo.captureStream ? targetVideo.captureStream() : targetVideo.mozCaptureStream();
+            recordedChunks = [];
+            mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8,opus' });
+
+            mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) recordedChunks.push(e.data); };
+            mediaRecorder.onstop = () => {
+                const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `cap_${Date.now()}.webm`;
+                a.click();
+                resetUI();
+            };
+
+            mediaRecorder.start();
+            targetVideo.play();
+            startTimer();
+            recordBtn.classList.add('hidden');
+            stopBtn.classList.remove('hidden');
+            recOverlay.classList.remove('hidden');
+        });
+
+        stopBtn.addEventListener('click', () => {
+            mediaRecorder.stop();
+            targetVideo.pause();
+        });
+
+        function startTimer() {
+            startTime = Date.now();
+            timerInterval = setInterval(() => {
+                const elapsed = Math.floor((Date.now() - startTime) / 1000);
+                const mins = String(Math.floor(elapsed / 60)).padStart(2, '0');
+                const secs = String(elapsed % 60).padStart(2, '0');
+                timerDisplay.innerText = `${mins}:${secs}`;
+            }, 1000);
+        }
+
+        function resetUI() {
+            clearInterval(timerInterval);
+            recordBtn.classList.remove('hidden');
+            stopBtn.classList.add('hidden');
+            recOverlay.classList.add('hidden');
+            timerDisplay.innerText = "00:00";
+        }
+    </script>
+</body>
+</html>
+
